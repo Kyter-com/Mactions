@@ -58,7 +58,8 @@ native control plane for short-lived runners:
   inspect job history, and view host memory from a SwiftUI dashboard.
 - **Multi-OS from Apple Silicon.** Run macOS jobs on the host, Linux jobs in an
   arm64 Apple `container`, and Windows jobs in throwaway Win11 ARM VMware Fusion
-  linked clones.
+  linked clones. A repository can opt its Linux jobs in to Docker (including
+  `services:` and `container:`) and to x86-64 programs through Rosetta.
 - **No always-on daemon.** If the app is offline or closed, it is not accepting
   work. That is the point.
 
@@ -70,7 +71,7 @@ for trusted private repositories where you want local, on-demand runner capacity
 | Platform | Backend | State | Runner labels |
 | --- | --- | --- | --- |
 | macOS | Local process on the host Mac | Working; fastest path, no VM isolation | `[self-hosted, macOS, mactions]` |
-| Linux | Apple `container`, arm64 | Proven end to end on 2026-06-08 | `[self-hosted, Linux, ARM64, mactions]` |
+| Linux | Apple `container`, arm64 | Proven end to end on 2026-06-08 | `[self-hosted, Linux, ARM64, mactions]`, plus `docker` / `rosetta` when a repository turns those on |
 | Windows | VMware Fusion linked clone, Win11 ARM | Opt-in; proven end to end on 2026-06-01 | `[self-hosted, Windows, mactions]` |
 
 Linux and Windows setup stay behind explicit buttons. Mactions will not download

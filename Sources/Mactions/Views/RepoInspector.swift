@@ -251,9 +251,44 @@ struct RepoInspector: View {
             + "this Mac's \(os == .windows ? "RAM" : "RAM/CPU").")
         .font(.caption).foregroundStyle(.secondary)
 
+      if os == .linux {
+        linuxExtras(repoPlan)
+      }
+
       VStack(alignment: .leading, spacing: MactionsTheme.Spacing.tight) {
         WorkflowRunsOnLabels(labels: labels(for: repoPlan, os: os))
       }
+    }
+  }
+
+  /// A repository's opt-in Linux extras. Each adds a `runs-on` label (shown below),
+  /// so a workflow that needs one asks for it and waits for a runner that has it.
+  @ViewBuilder
+  private func linuxExtras(_ repoPlan: RepoPlan) -> some View {
+    let options = repoPlan.config(for: .linux)?.linuxOptions ?? LinuxRunnerOptions()
+    Toggle("Docker", isOn: dockerBinding(repoID: repoPlan.id))
+      .toggleStyle(.switch)
+      .controlSize(.small)
+      .disabled(app.isTransitioning)
+    Text(
+      "Starts a Docker daemon in each job's VM, so `docker`, `services:` and `container:` "
+        + "work. The VM gets every Linux capability: turn it on only for repositories you trust."
+    )
+    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    Toggle("x86-64 programs (Rosetta)", isOn: rosettaBinding(repoID: repoPlan.id))
+      .toggleStyle(.switch)
+      .controlSize(.small)
+      .disabled(app.isTransitioning)
+    Text(
+      "Runs x86-64 Linux programs through Rosetta, and with Docker, `linux/amd64` images "
+        + "and builds. Slower than arm64; the runner itself stays arm64."
+    )
+    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    if options.rosetta && !app.rosettaInstalled {
+      Banner(
+        "Rosetta isn't installed on this Mac, so these runners start without it. "
+          + "Install it with `softwareupdate --install-rosetta`.",
+        severity: .warning, icon: "exclamationmark.triangle")
     }
   }
 
@@ -278,8 +313,35 @@ struct RepoInspector: View {
       set: { app.setCount($0, os: os, repoID: repoID) })
   }
 
+  private func dockerBinding(repoID: String) -> Binding<Bool> {
+    Binding(
+      get: { linuxOptions(repoID: repoID).docker },
+      set: {
+        var options = linuxOptions(repoID: repoID)
+        options.docker = $0
+        app.setLinuxOptions(options, repoID: repoID)
+      })
+  }
+
+  private func rosettaBinding(repoID: String) -> Binding<Bool> {
+    Binding(
+      get: { linuxOptions(repoID: repoID).rosetta },
+      set: {
+        var options = linuxOptions(repoID: repoID)
+        options.rosetta = $0
+        app.setLinuxOptions(options, repoID: repoID)
+      })
+  }
+
+  private func linuxOptions(repoID: String) -> LinuxRunnerOptions {
+    app.plan.repos.first { $0.id == repoID }?.config(for: .linux)?.linuxOptions
+      ?? LinuxRunnerOptions()
+  }
+
+  /// The labels this combo's runners register with, extras included.
   private func labels(for repoPlan: RepoPlan, os: RunnerOS) -> [String] {
-    repoPlan.config(for: os)?.labels ?? os.defaultLabels
+    repoPlan.config(for: os)?.runnerLabels(for: os, rosettaInstalled: app.rosettaInstalled)
+      ?? os.defaultLabels
   }
 }
 

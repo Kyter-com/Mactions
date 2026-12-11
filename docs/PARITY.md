@@ -234,19 +234,32 @@ Closest to hosted of the three — it *is* GitHub's runner image
 - **arm64, always** (`--platform linux/arm64`, no silent amd64 emulation).
   `ubuntu-latest` workflows must opt in via the `ARM64` label and use
   arm64-capable deps; push x64 legs to hosted via a matrix.
+- **x86-64 programs are a per-repository opt-in.** A repository's
+  **x86-64 programs (Rosetta)** switch hands each job's VM Rosetta: the runner
+  stays arm64, but x86-64 programs a job runs on purpose, and with Docker
+  `linux/amd64` images and builds, run translated (slower than native). Jobs
+  that need it ask for the `rosetta` label. Needs Rosetta on the Mac.
 - **Spec**: hosted `ubuntu-24.04-arm` public is 4 vCPU / 16 GB; a Mactions
   container is capped at `--cpus 2 --memory 6g`.
 - **Image is minimal by upstream design**: the runtime-deps base has no
   Node/Python/Go/gcc — even more minimal than hosted's Ubuntu image.
   `setup-*` covers it (proven live: `setup-go` on the first green job).
-- **`jobs.<id>.container`, `services:`, docker-in-workflow are unsupported**
-  (no Docker socket in the job). Hosted Linux *does* support these — the one
-  Linux capability gap; a trusted-repo opt-in is deferred.
+- **Docker is a per-repository opt-in.** Off (the default),
+  `jobs.<id>.container`, `services:` and docker-in-workflow are unsupported
+  (no Docker daemon in the job), the one Linux capability gap with hosted. A
+  repository's **Docker** switch starts `dockerd` inside each job's own VM, so
+  all three work; jobs that need it ask for the `docker` label. The container
+  then holds every Linux capability (`--cap-add ALL`, what Docker-in-Docker gets
+  from `--privileged`), and each job installs `iptables` first (about 13 s,
+  overlapped with the agent connecting; a job-started hook waits for Docker and
+  warns in the job log if it didn't start). There is never a host Docker
+  socket: the daemon lives and dies with the job's VM.
 - **Isolation**: [Apple Containerization](https://github.com/apple/containerization#design)
   executes each container inside its own lightweight VM with a guest Linux
   kernel; it does **not** share the macOS host kernel. Mactions still limits this
   proof-of-concept self-hosted fleet to trusted/private repos because jobs run on
-  a personal host and the runtime is an evolving security boundary.
+  a personal host and the runtime is an evolving security boundary. With Docker
+  on, the job's container holds every capability, still inside that VM.
 
 ---
 
