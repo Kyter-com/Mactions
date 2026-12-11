@@ -4,7 +4,7 @@ import Foundation
 /// repo's combo orchestrators (which differ only by label filter) and the
 /// all-repos discovery probe.
 ///
-/// Why: each queued-jobs poll costs 2 runs-list requests + up to 30 per-run
+/// Why: each queued-jobs poll costs 3 runs-list requests + up to 30 per-run
 /// jobs requests. Same-repo combos tick independently, so without sharing, a
 /// repo with macOS+Windows+Linux combos pays that bill three times per tick.
 /// This actor collapses concurrent polls into ONE in-flight fetch and serves

@@ -339,8 +339,9 @@ public struct GitHubClient: RunnerControlPlane {
   /// (verified live 2026-06-10): run-level status is NOT a reliable queued-jobs
   /// signal on its own — an `in_progress` run can still contain individually
   /// queued jobs, and run status flaps — which is why `listQueuedJobLabels`
-  /// fetches BOTH states and filters on job-level status. Status-filtered
-  /// requests bypass URLCache so our explicit ETag handling is deterministic.
+  /// fetches BOTH states plus an unfiltered recent page and filters on job-level
+  /// status. Status-filtered requests bypass URLCache so our explicit ETag
+  /// handling is deterministic.
   public func listWorkflowRunsRequest(
     perPage: Int = 40, status: String? = nil, page: Int? = nil
   ) -> URLRequest {
@@ -412,8 +413,9 @@ public struct GitHubClient: RunnerControlPlane {
   /// Job-level status is the only reliable signal (verified live 2026-06-10
   /// against the real API): a run whose overall status is `in_progress` can
   /// still contain individually queued jobs (matrix legs, `needs:` chains), and
-  /// run-level status flaps in both directions — so we list jobs for runs in
-  /// BOTH states and keep only `job.status == "queued"`.
+  /// run-level status flaps in both directions — so we list jobs for active runs
+  /// from BOTH filtered states and the unfiltered page, keeping only
+  /// `job.status == "queued"`.
   ///
   /// Freshness filter: runs whose LATEST activity (`max(created, updated)`) is
   /// older than 25 h are skipped — GitHub fails any job queued > 24 h, so they
@@ -422,9 +424,10 @@ public struct GitHubClient: RunnerControlPlane {
   /// the run id and original `created_at`, but re-queuing its jobs bumps
   /// `updated_at`.
   ///
-  /// Bounds (deliberate, laptop-scale): one page of 100 runs per state, and
-  /// jobs fetched for at most the 30 freshest active runs (each costs one
-  /// request; ETags make unchanged re-polls free). A backlog deeper than that
+  /// Bounds (deliberate, laptop-scale): one unfiltered page plus one page of
+  /// 100 runs per filtered state, and jobs fetched for at most the 30 freshest
+  /// active runs (each costs one request; ETags make unchanged re-polls free).
+  /// A backlog deeper than that
   /// is beyond what one Mac serves anyway — the next tick catches up.
   ///
   /// THROWS on any fetch failure — the orchestrator HOLDS the fleet on a failed
@@ -432,6 +435,11 @@ public struct GitHubClient: RunnerControlPlane {
   /// scale a fleet to zero out from under pending work.
   public func listQueuedJobLabels() async throws -> [[String]] {
     var runs: [WorkflowRunSummary] = []
+    // GitHub can omit a run from `status=queued` even while its direct endpoint
+    // reports `queued` (observed live on NickReisenauer/tradesk run 48813322395).
+    // The unfiltered recent list covers that hole. Keep the filtered lists too:
+    // an old active re-run can fall outside the unfiltered page's creation window.
+    runs += try await listRecentWorkflowRuns(perPage: 100, etagged: true)
     runs += try await listRecentWorkflowRuns(perPage: 100, status: "queued")
     runs += try await listRecentWorkflowRuns(perPage: 100, status: "in_progress")
     let earliest = Date().addingTimeInterval(-25 * 3600)
@@ -439,7 +447,10 @@ public struct GitHubClient: RunnerControlPlane {
     let active =
       runs
       .filter { run in
-        run.latestActivityAt >= earliest
+        // The unfiltered page includes completed runs; do not fan those out into
+        // jobs requests. Job-level status remains the final source of truth.
+        (run.status == "queued" || run.status == "in_progress")
+          && run.latestActivityAt >= earliest
           && seen.insert(run.id).inserted
       }
       .sorted { $0.latestActivityAt > $1.latestActivityAt }

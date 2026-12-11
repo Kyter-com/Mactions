@@ -5,6 +5,15 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **All-repository discovery finds queued jobs GitHub leaves out of its filtered
+  run listing.** A run can report `queued` directly but be absent from
+  `/actions/runs?status=queued`. Mactions now merges an unfiltered recent-runs
+  response into queue detection, filters active run states locally, and keeps
+  job-level status as the final source of truth. Completed runs do not trigger
+  jobs requests, and all three run listings retain conditional-ETag polling.
+
 ## [0.2.2] - 2026-11-02
 
 ### Improved

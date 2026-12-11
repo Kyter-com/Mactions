@@ -86,8 +86,9 @@ final class GitHubQueuedJobsTests: XCTestCase {
   private func json(_ string: String) -> Data { Data(string.utf8) }
 
   /// Job-level status is the truth (verified live 2026-06-10): queued jobs are
-  /// collected from runs in BOTH `queued` and `in_progress` states, a run seen
-  /// in both listings is only fetched once, non-queued jobs are skipped, and a
+  /// collected from active runs in the unfiltered, `queued`, and `in_progress`
+  /// listings, a run seen in multiple listings is only fetched once, non-queued
+  /// jobs are skipped, and a
   /// months-old zombie run in the queued listing is age-filtered out (its jobs
   /// endpoint is never even called).
   func testAggregatesQueuedJobsAcrossRunStatesAndFiltersZombies() async throws {
@@ -112,6 +113,9 @@ final class GitHubQueuedJobsTests: XCTestCase {
             #"{"workflow_runs": [{"id": 1, "created_at": "\#(now)", "status": "in_progress"},"#
               + #"{"id": 2, "created_at": "\#(now)", "status": "in_progress"}]}"#)
         )
+      }
+      if url.contains("/actions/runs?") {
+        return (200, [:], self.json(#"{"workflow_runs": []}"#))
       }
       if url.contains("/actions/runs/1/jobs") {
         return (
@@ -139,6 +143,47 @@ final class GitHubQueuedJobsTests: XCTestCase {
     XCTAssertEqual(labels, [["self-hosted", "macOS"], ["self-hosted", "Windows", "mactions"]])
     let jobFetches = StubURLProtocol.seen.filter { $0.url!.path.contains("/jobs") }
     XCTAssertEqual(jobFetches.count, 2, "run 1 deduped; zombie run 9's jobs never fetched")
+  }
+
+  /// GitHub can report a run as queued on its direct endpoint while omitting it
+  /// from `status=queued` (observed live on NickReisenauer/tradesk run 48813322395).
+  /// The unfiltered recent-runs list is the authoritative fallback; completed runs
+  /// in that response must not fan out into jobs requests.
+  func testUnfilteredRunsFindQueuedRunOmittedFromStatusFilteredList() async throws {
+    let now = iso(Date())
+    StubURLProtocol.handler = { request in
+      let url = request.url!.absoluteString
+      if url.contains("/actions/runs?"), url.contains("status=queued") {
+        return (200, [:], self.json(#"{"workflow_runs": []}"#))
+      }
+      if url.contains("/actions/runs?"), url.contains("status=in_progress") {
+        return (200, [:], self.json(#"{"workflow_runs": []}"#))
+      }
+      if url.contains("/actions/runs?") {
+        return (
+          200, [:],
+          self.json(
+            #"{"workflow_runs": [{"id": 42, "created_at": "\#(now)", "status": "queued"},"#
+              + #"{"id": 41, "created_at": "\#(now)", "status": "completed"}]}"#)
+        )
+      }
+      if url.contains("/actions/runs/42/jobs") {
+        return (
+          200, [:],
+          self.json(
+            #"{"jobs": [{"id": 420, "run_id": 42, "name": "desktop", "status": "queued", "labels": ["self-hosted", "macOS", "mactions"]}]}"#
+          )
+        )
+      }
+      return (500, [:], self.json(#"{"message": "unexpected: \#(url)"}"#))
+    }
+
+    let labels = try await client.listQueuedJobLabels()
+
+    XCTAssertEqual(labels, [["self-hosted", "macOS", "mactions"]])
+    let jobFetches = StubURLProtocol.seen.filter { $0.url!.path.contains("/jobs") }
+    XCTAssertEqual(jobFetches.count, 1, "the completed unfiltered run's jobs are never fetched")
+    XCTAssertEqual(jobFetches.first?.url?.path, "/repos/o/r/actions/runs/42/jobs")
   }
 
   /// The idle-poll economics: the second poll carries If-None-Match, the stub's
@@ -171,7 +216,7 @@ final class GitHubQueuedJobsTests: XCTestCase {
     let conditional = StubURLProtocol.seen.filter {
       $0.value(forHTTPHeaderField: "If-None-Match") != nil
     }
-    XCTAssertEqual(conditional.count, 2, "both runs lists re-polled conditionally")
+    XCTAssertEqual(conditional.count, 3, "all three runs lists re-polled conditionally")
   }
 
   /// A RE-RUN keeps the run's ORIGINAL created_at and bumps updated_at when its
