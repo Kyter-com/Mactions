@@ -271,8 +271,9 @@ struct RepoInspector: View {
       .controlSize(.small)
       .disabled(app.isTransitioning)
     Text(
-      "Starts a Docker daemon in each job's VM, so `docker`, `services:` and `container:` "
-        + "work. The VM gets every Linux capability: turn it on only for repositories you trust."
+      "Starts a Docker daemon in each job's VM, so docker commands, service containers and "
+        + "job containers work. The VM gets every Linux capability: turn it on only for "
+        + "repositories you trust."
     )
     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     Toggle("x86-64 programs (Rosetta)", isOn: rosettaBinding(repoID: repoPlan.id))
@@ -280,14 +281,14 @@ struct RepoInspector: View {
       .controlSize(.small)
       .disabled(app.isTransitioning)
     Text(
-      "Runs x86-64 Linux programs through Rosetta, and with Docker, `linux/amd64` images "
-        + "and builds. Slower than arm64; the runner itself stays arm64."
+      "Runs x86-64 Linux programs through Rosetta, including linux/amd64 Docker images and "
+        + "builds when Docker is on. Slower than arm64; the runner itself stays arm64."
     )
     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     if options.rosetta && !app.rosettaInstalled {
       Banner(
         "Rosetta isn't installed on this Mac, so these runners start without it. "
-          + "Install it with `softwareupdate --install-rosetta`.",
+          + "Install it with: softwareupdate --install-rosetta",
         severity: .warning, icon: "exclamationmark.triangle")
     }
   }
