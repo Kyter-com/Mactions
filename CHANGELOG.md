@@ -5,6 +5,8 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
 ### Added
 
 - **Docker in Linux jobs, per repository.** A repository's Linux settings have
