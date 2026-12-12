@@ -75,8 +75,10 @@ public struct LinuxRunnerOptions: Codable, Equatable, Sendable {
   /// the image already has it. A job-started hook (`ACTIONS_RUNNER_HOOK_JOB_STARTED`, which
   /// the agent runs before a job's first step) waits for Docker, so the job's first `docker`
   /// command, or `services:` and `container:`, find the daemon up; if Docker didn't start, the
-  /// hook puts a warning and the setup log in the job's log rather than failing a job that
-  /// may not need Docker at all.
+  /// hook puts a warning and the setup logs in the job's log rather than failing a job that
+  /// may not need Docker at all. The agent runs hooks under `bash -e -o pipefail`, so nothing
+  /// in it may fail on Docker's account. An image that sets its own job-started hook keeps
+  /// it: Mactions' hook runs it last, and its exit status stands.
   public static func dockerEntrypoint(
     runScript: String, stateDirectory: String = "/tmp"
   ) -> String {
@@ -98,27 +100,48 @@ public struct LinuxRunnerOptions: Codable, Equatable, Sendable {
           if docker info > /dev/null 2>&1; then exit 0; fi
           sleep 0.2
         done
-        echo "dockerd didn't answer within 30 seconds; its log is \(daemonLog)."
+        echo "dockerd didn't answer within 30 seconds."
         exit 1
       ) > \(log) 2>&1 && touch \(ready) || touch \(failed) &
       cat > \(hook) << 'HOOK'
+      up=
       for _ in $(seq 180); do
-        if [ -e \(ready) ]; then
-          version=$(docker version --format '{{.Server.Version}}')
-          echo "Docker $version is running in this job's VM."
-          exit 0
-        fi
+        if [ -e \(ready) ]; then up=yes; break; fi
         if [ -e \(failed) ]; then break; fi
         sleep 0.5
       done
-      if [ -e \(failed) ]; then
+      version=
+      if [ -n "$up" ]; then
+        version=$(docker version --format '{{.Server.Version}}' 2> /dev/null || true)
+      fi
+      if [ -n "$version" ]; then
+        echo "Docker $version is running in this job's VM."
+      elif [ -e \(failed) ]; then
         echo "::warning title=Docker unavailable::Mactions couldn't start Docker in this job's VM."
+      elif [ -n "$up" ]; then
+        echo "::warning title=Docker stopped::Docker started in this job's VM, then stopped."
       else
         echo "::warning title=Docker not ready::Docker was still starting after 90 seconds."
       fi
-      cat \(log)
+      if [ -z "$version" ]; then
+        cat \(log) 2> /dev/null || true
+        if [ -s \(daemonLog) ]; then
+          echo "dockerd's log:"
+          cat \(daemonLog) || true
+        fi
+      fi
+      previous=${MACTIONS_PREVIOUS_JOB_STARTED_HOOK:-}
+      if [ -n "$previous" ]; then
+        case "$previous" in
+          *.ps1) exec pwsh -command ". '$previous'" ;;
+          *) exec bash --noprofile --norc -e -o pipefail "$previous" ;;
+        esac
+      fi
       exit 0
       HOOK
+      if [ -n "${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}" ]; then
+        export MACTIONS_PREVIOUS_JOB_STARTED_HOOK=$ACTIONS_RUNNER_HOOK_JOB_STARTED
+      fi
       export ACTIONS_RUNNER_HOOK_JOB_STARTED=\(hook)
       exec \(runScript)
       """

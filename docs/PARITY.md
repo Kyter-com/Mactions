@@ -253,7 +253,10 @@ Closest to hosted of the three — it *is* GitHub's runner image
   from `--privileged`), and each job installs `iptables` first (about 13 s,
   overlapped with the agent connecting; a job-started hook waits for Docker and
   warns in the job log if it didn't start). There is never a host Docker
-  socket: the daemon lives and dies with the job's VM.
+  socket: the daemon lives and dies with the job's VM. So each job's Docker
+  starts empty and pulls every image it uses. Docker Hub limits anonymous
+  pulls per IP address, which all of the Mac's jobs share, so a repository
+  that pulls a lot should log in first (for example with `docker/login-action`).
 - **Isolation**: [Apple Containerization](https://github.com/apple/containerization#design)
   executes each container inside its own lightweight VM with a guest Linux
   kernel; it does **not** share the macOS host kernel. Mactions still limits this

@@ -156,6 +156,7 @@ final class LinuxRunnerOptionsTests: XCTestCase {
     XCTAssertEqual(status, 7, "the agent's exit code is the container's")
     XCTAssertEqual(sandbox.read("hook.path"), sandbox.state + "/mactions-job-started.sh\n")
     XCTAssertEqual(sandbox.read("hook.out"), "Docker 29.0.0 is running in this job's VM.\n")
+    XCTAssertEqual(sandbox.read("hook.status"), "0\n")
     XCTAssertNil(sandbox.read("apt-get.calls"), "iptables was already there")
   }
 
@@ -184,6 +185,39 @@ final class LinuxRunnerOptionsTests: XCTestCase {
     let hook = sandbox.read("hook.out") ?? ""
     XCTAssertTrue(hook.contains("::warning title=Docker unavailable::"), hook)
     XCTAssertTrue(hook.contains("This runner image has no dockerd."), hook)
+    XCTAssertEqual(sandbox.read("hook.status"), "0\n", "a warning, not a failed job")
+  }
+
+  func testEntrypointWarnsWhenDockerStopsAnsweringAfterItStarted() throws {
+    // The agent runs hooks under `bash -e`: a failing `docker version` must not fail the job.
+    let sandbox = try Sandbox(stubs: [
+      "sudo": #"exec env "$@""#,
+      "iptables": "exit 0",
+      "dockerd": #"echo "dockerd went away" ; touch "$SANDBOX/dockerd.started""#,
+      "docker": #"[ "$1" = info ] && [ -e "$SANDBOX/dockerd.started" ]"#,
+    ])
+    XCTAssertEqual(try sandbox.runEntrypoint(), 7)
+    let hook = sandbox.read("hook.out") ?? ""
+    XCTAssertTrue(hook.contains("::warning title=Docker stopped::"), hook)
+    XCTAssertTrue(hook.contains("dockerd went away"), "dockerd's log is in the job's log")
+    XCTAssertEqual(sandbox.read("hook.status"), "0\n")
+  }
+
+  func testEntrypointKeepsAnImagesOwnJobStartedHook() throws {
+    let sandbox = try Sandbox(stubs: [
+      "sudo": #"exec env "$@""#,
+      "iptables": "exit 0",
+      "dockerd": #"touch "$SANDBOX/dockerd.started""#,
+      "docker": Self.dockerStub,
+    ])
+    let imageHook = try sandbox.script("image-hook.sh", #"echo "the image's hook ran"; exit 3"#)
+    XCTAssertEqual(
+      try sandbox.runEntrypoint(environment: ["ACTIONS_RUNNER_HOOK_JOB_STARTED": imageHook]), 7)
+    XCTAssertEqual(sandbox.read("hook.path"), sandbox.state + "/mactions-job-started.sh\n")
+    XCTAssertEqual(
+      sandbox.read("hook.out"),
+      "Docker 29.0.0 is running in this job's VM.\nthe image's hook ran\n")
+    XCTAssertEqual(sandbox.read("hook.status"), "3\n", "the image's hook has the last word")
   }
 
   /// `docker info` succeeds once the stub daemon has started; `docker version` names it.
@@ -197,7 +231,8 @@ final class LinuxRunnerOptionsTests: XCTestCase {
 
   /// A temporary directory with stub commands on `PATH`, a state directory for the
   /// entrypoint, and a fake agent that waits for Docker's setup to settle, runs the
-  /// job-started hook the way the agent would, and exits 7.
+  /// job-started hook the way the agent would (`bash -e -o pipefail`), records its exit
+  /// status, and exits 7.
   private struct Sandbox {
     let root: String
     var state: String { root + "/state" }
@@ -222,27 +257,36 @@ final class LinuxRunnerOptionsTests: XCTestCase {
           sleep 0.1
         done
         echo "$ACTIONS_RUNNER_HOOK_JOB_STARTED" > "$SANDBOX/hook.path"
-        /bin/bash "$ACTIONS_RUNNER_HOOK_JOB_STARTED" > "$SANDBOX/hook.out" 2>&1
+        /bin/bash --noprofile --norc -e -o pipefail "$ACTIONS_RUNNER_HOOK_JOB_STARTED" \\
+          > "$SANDBOX/hook.out" 2>&1
+        echo $? > "$SANDBOX/hook.status"
         exit 7
 
         """, to: root + "/agent.sh")
     }
 
     /// Runs the entrypoint the way the container would (`bash -c`), with only the stubs
-    /// and the system's own tools on `PATH`. Returns its exit status.
-    func runEntrypoint() throws -> Int32 {
+    /// and the system's own tools on `PATH`, plus `environment`. Returns its exit status.
+    func runEntrypoint(environment: [String: String] = [:]) throws -> Int32 {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/bin/bash")
       process.arguments = [
         "-c", LinuxRunnerOptions.dockerEntrypoint(runScript: agent, stateDirectory: state),
       ]
       process.environment = ["PATH": bin + ":/usr/bin:/bin", "SANDBOX": root]
+        .merging(environment) { _, new in new }
       try process.run()
       let deadline = Date().addingTimeInterval(20)
       while process.isRunning && Date() < deadline { usleep(50_000) }
       if process.isRunning { process.terminate() }
       process.waitUntilExit()
       return process.terminationStatus
+    }
+
+    /// Writes an executable script into the sandbox and returns its path.
+    func script(_ name: String, _ body: String) throws -> String {
+      try write("#!/bin/bash\n" + body + "\n", to: root + "/" + name)
+      return root + "/" + name
     }
 
     func read(_ name: String) -> String? {
