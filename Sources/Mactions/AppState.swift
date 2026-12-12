@@ -534,6 +534,17 @@ final class AppState: ObservableObject {
     noteComboEdit()
   }
 
+  /// Set a repository's Linux extras (Docker, Rosetta); applied on the next go-online,
+  /// like every other per-combo edit.
+  func setLinuxOptions(_ options: LinuxRunnerOptions, repoID: String) {
+    plan.setLinuxOptions(options, in: repoID)
+    noteComboEdit()
+  }
+
+  /// Whether this Mac can give Linux runners Rosetta (a repository's `rosetta` extra
+  /// is dropped, label and all, when it can't).
+  var rosettaInstalled: Bool { LinuxRunnerOptions.rosettaInstalled() }
+
   /// Toggle the ALL-REPOS scope: when on, the online fleet also watches every
   /// admin repo (discovery seeded from the default platforms) — not just the
   /// explicit list. Staged like every other plan edit.
@@ -987,9 +998,13 @@ final class AppState: ObservableObject {
               labels: combo.config.labels, count: combo.config.count)
           case .linux:
             guard let linuxFactory, maxLinux > 0 else { continue }
+            // The repository's opt-in extras (Docker, Rosetta), as this Mac can
+            // provide them, and the `runs-on` labels that advertise them.
+            let options = combo.config.linuxOptions.resolved(rosettaInstalled: rosettaInstalled)
             await addOrchestrator(
-              repo: combo.repo, os: .linux, factory: linuxFactory,
-              labels: combo.config.labels, count: combo.config.count)
+              repo: combo.repo, os: .linux, factory: linuxFactory.with(options: options),
+              labels: combo.config.runnerLabels(for: .linux, rosettaInstalled: rosettaInstalled),
+              count: combo.config.count)
           }
         }
         guard fleetEpoch == myEpoch else {

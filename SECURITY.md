@@ -32,7 +32,7 @@ Mactions fleet.
 | Platform | Isolation | What a job can reach |
 | --- | --- | --- |
 | **macOS** | None — runs as your user on the host | Your user account: files, the on-disk token (below), and the login keychain. The per-run `HOME`/working directory is isolated for *hygiene*, not as a security sandbox. |
-| **Linux** | Throwaway container (`--rm`) | Container-local only, but it **shares the host kernel** — a kernel-level escape would reach the host. |
+| **Linux** | Throwaway container (`--rm`) in its own lightweight VM | Container-local only. Apple `container` gives each container its own guest Linux kernel, so a kernel-level escape lands in that VM, not on the Mac. A repository's **Docker** opt-in gives the container every Linux capability inside that VM. |
 | **Windows** | Throwaway VMware Fusion VM | Strongest isolation shipped here; the linked clone is destroyed after one job. |
 
 A workflow job is arbitrary code. On the **macOS** provider that code runs with
@@ -54,7 +54,7 @@ single-job, self-deregistering — rather than long-lived registration tokens.
 
 ### Self-hosted CI workflows
 
-The `release`, `macos-smoke`, `linux-smoke`, and `windows-smoke` workflows run
+The `release`, `macos-smoke`, `linux-smoke`, `linux-docker-smoke`, and `windows-smoke` workflows run
 on self-hosted runners. The smoke workflows are intentionally
 **`workflow_dispatch`-only** (manual; requires repo write access). The release
 workflow is restricted to version tags plus manual dispatch. Do **not** add

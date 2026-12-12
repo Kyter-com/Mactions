@@ -5,6 +5,18 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Docker in Linux jobs, per repository.** A repository's Linux settings have
+  a Docker switch: each job's VM starts a Docker daemon, so `docker`,
+  `services:` and `container:` work as on GitHub-hosted Linux runners. Jobs that
+  need it ask for the new `docker` label. Off by default; with it on, the job's
+  container holds every Linux capability inside its own VM.
+- **x86-64 programs through Rosetta, per repository.** A second switch hands
+  each job's VM Rosetta, so x86-64 Linux programs, and with Docker `linux/amd64`
+  images and builds, run on the arm64 runner. Jobs ask for the `rosetta` label.
+  Needs Rosetta installed on the Mac.
+
 ## [0.2.3] - 2026-11-12
 
 ### Fixed

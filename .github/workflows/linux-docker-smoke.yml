@@ -1,0 +1,54 @@
+name: Linux Docker smoke (Mactions runner)
+
+# Manual-only: proves a repository's opt-in Linux extras end to end on Mactions
+# runners — Docker (`docker`, a build, `services:`, a job `container:`) and x86-64
+# through Rosetta. Turn on Docker and x86-64 programs (Rosetta) for this
+# repository's Linux platform in Mactions first; until then these jobs wait for a
+# runner with the `docker` / `rosetta` labels. Dispatch with:
+#   gh workflow run "Linux Docker smoke (Mactions runner)"
+on:
+  # workflow_dispatch ONLY — never add pull_request / pull_request_target / push.
+  # These jobs run on a SELF-HOSTED Linux container that holds every Linux
+  # capability; a fork-PR trigger would let untrusted code execute on
+  # maintainer-controlled hardware. Dispatch requires repo write access.
+  workflow_dispatch:
+
+# Least privilege: these jobs only exercise the runner, so the GITHUB_TOKEN needs
+# no scopes.
+permissions: {}
+
+jobs:
+  docker:
+    runs-on: [self-hosted, Linux, ARM64, mactions, docker]
+    timeout-minutes: 10
+    steps:
+      - name: Daemon
+        run: docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}'
+      - name: Run a container
+        run: docker run --rm alpine uname -m
+      - name: Build an image whose RUN reaches the internet
+        run: |
+          printf 'FROM alpine\nRUN apk add --no-cache curl && curl -fsSI https://github.com > /dev/null\n' |
+            docker build --tag mactions-smoke -
+          docker run --rm mactions-smoke curl --version
+
+  services-and-container:
+    runs-on: [self-hosted, Linux, ARM64, mactions, docker]
+    timeout-minutes: 10
+    container: alpine
+    services:
+      web:
+        image: nginx:alpine
+    steps:
+      - name: Reach the service from the job container
+        run: wget -q -O - http://web | grep -i "welcome to nginx"
+
+  rosetta:
+    runs-on: [self-hosted, Linux, ARM64, mactions, docker, rosetta]
+    timeout-minutes: 10
+    steps:
+      - name: Run an x86-64 container through Rosetta
+        run: |
+          arch=$(docker run --rm --platform linux/amd64 alpine uname -m)
+          echo "linux/amd64 container reports $arch"
+          test "$arch" = x86_64
