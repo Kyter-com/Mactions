@@ -5,6 +5,8 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
 ### Fixed
 
 - **The Linux runner image keeps itself up to date.** Mactions downloaded it
