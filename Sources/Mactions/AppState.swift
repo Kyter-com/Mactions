@@ -146,6 +146,12 @@ final class AppState: ObservableObject {
   /// Apple container daemon is stopped or the local image is pruned outside the
   /// app.
   @Published var linuxAvailability: LinuxAvailability = .unknown
+  /// The local runner image (when it was published), read with the availability.
+  @Published private(set) var linuxImageDetails: LinuxImageDetails?
+  /// Mirrors of `linuxImageRefresher` for Settings: a check for a newer runner
+  /// image is running, and how the last one ended.
+  @Published private(set) var linuxImageChecking = false
+  @Published private(set) var linuxImageLastCheck: LinuxImageRefresher.LastCheck?
 
   enum LinuxAvailability: Equatable {
     case unknown
@@ -317,6 +323,10 @@ final class AppState: ObservableObject {
   /// delete it under a running Linux job when it powers off (see
   /// `LinuxNetworkAnchor`). One per online generation; stopped with the fleet.
   private var networkAnchor: LinuxNetworkAnchor?
+  /// Checks for a newer Linux runner image at go-online and about once a day while
+  /// Linux runners are armed. One for the app's lifetime, so a download that is still
+  /// running when the fleet stops is joined, not repeated, by the next go-online.
+  private let linuxImageRefresher = LinuxImageRefresher()
   /// Orchestrator keys created by all-repos DISCOVERY (seeded from the plan's
   /// defaults) rather than the explicit plan — reaped when their repo's queue
   /// goes quiet. Same key space as `orchestrators`.
@@ -352,6 +362,7 @@ final class AppState: ObservableObject {
     linuxRunnerImage = defaults.string(forKey: "linuxRunnerImage") ?? linuxRunnerImage
     linuxAvailability = linuxImageReady ? .unknown : .notSetUp
     linuxBuildLogPath = Self.latestLinuxPullLogPath()
+    linuxImageRefresher.onChange = { [weak self] in self?.linuxImageCheckChanged() }
     // Re-point "View build log" at the newest transcript on disk (cheap dir
     // listing) and recompose the base summary — both survive restarts.
     windowsBuildLogPath = Self.latestBuildLogPath()
@@ -908,6 +919,11 @@ final class AppState: ObservableObject {
           networkAnchor = anchor  // set first, so a go-offline meanwhile stops it
           _ = await Task.detached { anchor.start() }.value
           guard fleetEpoch == myEpoch else { return }  // went offline: teardown stopped it
+          // Not awaited: a new image is a few minutes' download, and runners can
+          // launch from the one that is here meanwhile.
+          if LinuxRunnerImage.updatesItself(linuxImg) {
+            linuxImageRefresher.start(.init(cli: lxCLI, image: linuxImg))
+          }
         }
 
         // The live SHARED capacity ledger every combo draws on at provision
@@ -1095,7 +1111,8 @@ final class AppState: ObservableObject {
         // This path goes straight to `.offline` without `tearDownFleet`, so
         // stop the anchor here: nothing else will, and its container would
         // otherwise outlive the offline fleet (the next go-online's sweep
-        // reaps it, but "offline" must mean offline).
+        // reaps it, but "offline" must mean offline). Same for the image checks.
+        linuxImageRefresher.stop()
         if let anchor = networkAnchor {
           networkAnchor = nil
           await Task.detached { anchor.stop() }.value
@@ -1205,6 +1222,7 @@ final class AppState: ObservableObject {
     fleetEpoch += 1  // invalidate any in-flight goOnline
     discoveryTask?.cancel()
     discoveryTask = nil
+    linuxImageRefresher.stop()
     state = .stopping
     sync()
     // Stop fleets concurrently: under all-repos discovery there can be many
@@ -2003,7 +2021,7 @@ final class AppState: ObservableObject {
     switch linuxAvailability {
     case .daemonUnavailable: return "Start / repair Linux setup"
     case .imageMissing, .notSetUp, .runtimeMissing, .unknown, .ready:
-      return linuxImageReady ? "Re-pull / update image" : "Pull runner image"
+      return linuxImageReady ? "Check for a newer image" : "Pull runner image"
     }
   }
 
@@ -2080,25 +2098,67 @@ final class AppState: ObservableObject {
     }
     let image = linuxRunnerImage
     Task {
-      let readiness = await Task.detached { [cli, image] in
-        LinuxContainerProviderFactory.readiness(image: image, cli: cli)
+      let (readiness, details) = await Task.detached { [cli, image] in
+        let readiness = LinuxContainerProviderFactory.readiness(image: image, cli: cli)
+        return (
+          readiness, readiness.isReady ? LinuxImageUpdate.details(cli: cli, image: image) : nil
+        )
       }.value
       applyLinuxAvailability(linuxAvailability(from: readiness))
+      linuxImageDetails = details
     }
+  }
+
+  /// Whether the Settings button for the runner image can run now. Online it only
+  /// checks for a newer image, beside the running fleet; a repair (the daemon, a
+  /// missing image) still needs the fleet offline.
+  var canUpdateLinuxRunnerImage: Bool {
+    guard linuxBackendAvailable else { return false }
+    if linuxAvailability.needsAction { return state == .offline }
+    return !linuxImageChecking && (state == .offline || state == .online)
+  }
+
+  func updateLinuxRunnerImage() {
+    guard state == .online, let cli = LinuxContainerProviderFactory.detectInstalledCLI() else {
+      setUpLinuxRunner(force: !linuxAvailability.needsAction)
+      return
+    }
+    linuxImageRefresher.checkNow(.init(cli: cli, image: linuxRunnerImage))
+  }
+
+  /// How the last check for a newer runner image went, for Settings.
+  var linuxImageCheckLabel: String {
+    if linuxImageChecking { return "Checking now…" }
+    guard let linuxImageLastCheck else { return "Not since Mactions opened" }
+    let when = linuxImageLastCheck.date.formatted(date: .abbreviated, time: .shortened)
+    switch linuxImageLastCheck.outcome {
+    case .upToDate: return "\(when), up to date"
+    case .updated: return "\(when), updated"
+    case .failed: return "\(when), failed"
+    }
+  }
+
+  private func linuxImageCheckChanged() {
+    linuxImageChecking = linuxImageRefresher.isChecking
+    guard linuxImageLastCheck != linuxImageRefresher.lastCheck else { return }
+    linuxImageLastCheck = linuxImageRefresher.lastCheck
+    refreshLinuxAvailability()
   }
 
   /// Set up the Linux runner: confirm Apple container is up (starting it
   /// idempotently if needed), then pull the official runner image. FAST — the
   /// pull is seconds, not the Windows base build's 30–40 min, so the stepper is
-  /// just verify-daemon → pull-image. `force: true` (the "Re-pull / update image"
-  /// button) re-pulls even if the image is already recorded; `force: false` (the
+  /// just verify-daemon → pull-image. `force: true` (the Settings button once the
+  /// image is there) pulls even if the image is already recorded; `force: false` (the
   /// initial tile tap) fast-paths when the image is already present + daemon up.
   func setUpLinuxRunner(force: Bool = false) {
     guard state == .offline else {
       statusMessage = "Go offline first."
       return
     }
-    guard !linuxSetupBusy else { return }
+    // A check that was running when the fleet stopped may still be downloading. A
+    // repair doesn't wait for it: a broken daemon can be what it is stuck on.
+    guard !linuxSetupBusy, linuxAvailability.needsAction || !linuxImageChecking else { return }
     guard let cli = LinuxContainerProviderFactory.detectInstalledCLI() else {
       applyLinuxAvailability(.runtimeMissing)
       statusMessage =
@@ -2189,6 +2249,7 @@ final class AppState: ObservableObject {
 
       // 2) Pull the runner image, streaming progress into the live stepper.
       linuxSetupStep = .pullImage
+      let before = await Task.detached { LinuxImageUpdate.details(cli: cli, image: image) }.value
       let (lines, continuation) = AsyncStream<String>.makeStream()
       let progress = Task { @MainActor in
         for await line in lines { self.applyLinuxSetupProgress(line) }
@@ -2206,10 +2267,18 @@ final class AppState: ObservableObject {
       linuxBuildLogPath = pullLog ?? linuxBuildLogPath
       endLinuxSetup()
 
-      let isReady = await Task.detached {
-        LinuxContainerProviderFactory.ready(image: image, cli: cli)
+      let (isReady, after) = await Task.detached {
+        (
+          LinuxContainerProviderFactory.ready(image: image, cli: cli),
+          LinuxImageUpdate.details(cli: cli, image: image)
+        )
       }.value
+      linuxImageDetails = after
       if let result, result.ok, isReady {
+        let replaced = before != nil && before?.digest != after?.digest
+        linuxImageRefresher.recordCheck(replaced ? .updated : .upToDate)
+        // Offline, so no runner can be starting from the replaced image.
+        if replaced { Task.detached { LinuxImageUpdate.cleanUp(cli: cli) } }
         LinuxRunnerImage.recordImageRef(image)
         applyLinuxAvailability(.ready)
         linuxImageReady = true
@@ -2217,9 +2286,11 @@ final class AppState: ObservableObject {
         linuxSetupFailure = nil
         statusMessage = "Linux runner image '\(image)' is ready (\(cli.displayName))."
       } else {
-        linuxImageReady = false  // never persist a stale-true
+        // A failed update leaves the image that was there, so Linux stays usable;
+        // only a Mac without one loses it (never persist a stale-true).
+        linuxImageReady = isReady
         saveConfig()
-        applyLinuxAvailability(.notSetUp)
+        applyLinuxAvailability(isReady ? .ready : .notSetUp)
         // Classify: a registry/network blip isn't the user's setup and is safe to
         // retry; a local cause (daemon/runtime) is theirs to fix.
         let transient = LinuxSetupProgress.isLikelyTransientFailure(result?.stderr ?? "")

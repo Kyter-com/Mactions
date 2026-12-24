@@ -8,13 +8,12 @@ import Foundation
 /// OCI manifest with a native `linux/arm64` variant (no emulation on Apple
 /// Silicon), built `FROM mcr.microsoft.com/dotnet/runtime-deps:8.0-noble` with
 /// the agent's native deps (libicu/libssl/libkrb5/zlib) pre-baked — so no
-/// in-guest `installdependencies.sh` is needed. Pulling and refreshing it (with
-/// a `.image-version` sentinel) is the direct analog of `RunnerInstaller`
-/// refreshing the cached agent template, and it keeps clones from re-paying the
-/// agent self-update.
+/// in-guest `installdependencies.sh` is needed. `LinuxImageRefresher` keeps it
+/// current while Mactions is online, the direct analog of `RunnerInstaller`
+/// refreshing the cached agent template.
 ///
 /// The pure pieces (image ref, sentinel path, pull-needed decision) live here so
-/// they're unit-testable; the actual `pull` is shelled out by the app via the
+/// they're unit-testable; the actual `pull` is shelled out via the
 /// `LinuxContainerCLI.pullArgs` builder.
 public enum LinuxRunnerImage {
   /// The official runner image repository. Public, so anonymous pulls work.
@@ -31,6 +30,11 @@ public enum LinuxRunnerImage {
     let v = version.hasPrefix("v") ? String(version.dropFirst()) : version
     return "\(repository):\(v)"
   }
+
+  /// Whether Mactions updates this image on its own: only the official image's
+  /// `:latest`. A pinned version was chosen on purpose, and any other image may
+  /// exist only on this Mac, where a pull could at best fail.
+  public static func updatesItself(_ ref: String) -> Bool { ref == imageRef() }
 
   /// Where we record the image ref last pulled, so a refresh only re-pulls on a
   /// change (mirrors `RunnerInstaller` writing `.version`). Under `~/.mactions`.

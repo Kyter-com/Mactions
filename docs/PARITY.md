@@ -241,6 +241,10 @@ Closest to hosted of the three — it *is* GitHub's runner image
   that need it ask for the `rosetta` label. Needs Rosetta on the Mac.
 - **Spec**: hosted `ubuntu-24.04-arm` public is 4 vCPU / 16 GB; a Mactions
   container is capped at `--cpus 2 --memory 6g`.
+- **The image keeps itself current.** The agent is baked into it and GitHub
+  refuses old ones, so while Linux is armed Mactions pulls `:latest` again at
+  go-online and about once a day. Running jobs keep the image they started with;
+  the next launch uses the new one. A pinned or custom image is left alone.
 - **Image is minimal by upstream design**: the runtime-deps base has no
   Node/Python/Go/gcc — even more minimal than hosted's Ubuntu image.
   `setup-*` covers it (proven live: `setup-go` on the first green job).

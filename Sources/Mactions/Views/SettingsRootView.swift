@@ -434,6 +434,10 @@ private struct LinuxSettingsTab: View {
       }
       InfoRow("Status", value: app.linuxAvailabilityLabel, systemImage: "checkmark.seal")
       InfoRow("Image", value: app.linuxRunnerImage, systemImage: "shippingbox")
+      if let published = app.linuxImageDetails?.created {
+        InfoRow("Published", value: published.formatted(date: .abbreviated, time: .omitted))
+      }
+      InfoRow("Last checked", value: app.linuxImageCheckLabel)
       InfoRow("Architecture", value: "arm64")
       if let backend = app.linuxBackendName {
         InfoRow("Runtime", value: backend)
@@ -442,20 +446,32 @@ private struct LinuxSettingsTab: View {
         logLink("Pull log", path: log)
       }
       Button {
-        app.setUpLinuxRunner(force: !app.linuxAvailability.needsAction)
+        app.updateLinuxRunnerImage()
       } label: {
         Label(app.linuxSetupButtonTitle, systemImage: "arrow.clockwise")
       }
-      .disabled(app.state != .offline || !app.linuxBackendAvailable)
-      if !app.linuxBackendAvailable {
-        Text("Install Apple `container` to re-pull.").font(.caption).foregroundStyle(.tertiary)
-      } else if app.state != .offline {
-        Text(app.linuxAvailability.needsAction ? "Go offline to repair." : "Go offline to re-pull.")
-          .font(.caption).foregroundStyle(.tertiary)
-      }
+      .disabled(!app.canUpdateLinuxRunnerImage)
+      Text(imageUpdateCaption)
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     } header: {
       Text("Linux runner image")
     }
+  }
+
+  private var imageUpdateCaption: String {
+    if !app.linuxBackendAvailable { return "Install Apple container to update the image." }
+    if app.linuxAvailability.needsAction, app.state != .offline { return "Go offline to repair." }
+    if app.linuxImageChecking {
+      return "A new image is about 400 MB, so this can take a few minutes. Runners keep working."
+    }
+    if case .failed(let reason) = app.linuxImageLastCheck?.outcome {
+      return "The last check failed: \(reason)"
+    }
+    guard LinuxRunnerImage.updatesItself(app.linuxRunnerImage) else {
+      return "Mactions only updates the official latest image on its own. Update this one here."
+    }
+    return
+      "GitHub stops accepting old runners, so Mactions checks for a newer image when it goes online and about once a day. Running jobs keep the image they started with."
   }
 
   private func failureBanner(_ message: String, external: Bool) -> some View {
