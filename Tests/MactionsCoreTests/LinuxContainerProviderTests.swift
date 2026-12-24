@@ -39,7 +39,9 @@ final class LinuxContainerProviderTests: XCTestCase {
     XCTAssertEqual(cli.stopArgs(name: "mactions-xyz"), ["stop", "--time", "30", "mactions-xyz"])
     XCTAssertEqual(cli.rmArgs(name: "mactions-xyz"), ["delete", "--force", "mactions-xyz"])
     XCTAssertEqual(cli.inspectArgs(name: "mactions-xyz"), ["inspect", "mactions-xyz"])
-    XCTAssertEqual(cli.pullArgs(image: "img:2"), ["image", "pull", "img:2"])
+    // arm64 only: without the flag `container` also downloads the amd64 image.
+    XCTAssertEqual(
+      cli.pullArgs(image: "img:2"), ["image", "pull", "--platform", "linux/arm64", "img:2"])
     XCTAssertEqual(cli.imageInspectArgs(image: "img:2"), ["image", "inspect", "img:2"])
     XCTAssertEqual(cli.daemonStatusArgs(), ["system", "status"])
     XCTAssertEqual(cli.daemonStartArgs(), ["system", "start"])

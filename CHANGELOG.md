@@ -5,6 +5,24 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Linux runner image keeps itself up to date.** Mactions downloaded it
+  once, at setup, and never again, so the runner inside grew old until GitHub
+  refused it and Linux jobs stopped starting. GitHub does that on 2026-12-25 to
+  runner 2.337.0, from August. Mactions now looks for a newer image when it goes
+  online and about once a day, and downloads it in the background while runners
+  keep working.
+
+### Improved
+
+- **Updating the Linux image no longer means going offline.** "Check for a newer
+  image" in Settings, Linux works any time, and the page shows when the image was
+  published and when Mactions last checked.
+- **Linux image downloads are less than half the size.** Only the arm64 image is
+  fetched, 380 MB instead of 830. An image that an update replaced is deleted too;
+  each one used to stay on the disk and take 1.4 GB or more.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

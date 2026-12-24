@@ -77,7 +77,8 @@ The macOS Actions-runner agent is verified against GitHub's published SHA-256
 asset digest before it is extracted and run on the host. Other downloads that
 occur **inside the isolated, throwaway VM or container** — the Windows ISO
 obtained via UUP dump, in-guest tool installs, and the Linux runner image pulled
-by tag — are fetched over HTTPS but are not independently hash-pinned. They are
+by tag, again whenever GitHub publishes a new one — are fetched over HTTPS but
+are not independently hash-pinned. They are
 scoped to the ephemeral guest that is destroyed after a single job.
 
 ### Windows base image hardening (intentional)

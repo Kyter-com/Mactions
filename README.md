@@ -76,6 +76,7 @@ for trusted private repositories where you want local, on-demand runner capacity
 
 Linux and Windows setup stay behind explicit buttons. Mactions will not download
 a Windows image, build a VM, or pull the Linux runner image until you ask it to.
+Once Linux is set up, Mactions keeps its runner image up to date on its own.
 
 ## Requirements
 

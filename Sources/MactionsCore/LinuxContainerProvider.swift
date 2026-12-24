@@ -52,8 +52,12 @@ public protocol LinuxContainerCLI: Sendable {
   func rmArgs(name: String) -> [String]
   /// Inspect a container's status (parsed via `parseIsRunning`).
   func inspectArgs(name: String) -> [String]
-  /// Ensure the runner image is present locally (the image-acquisition step).
+  /// Bring the runner image to what its tag names now: the first download, and
+  /// every later check for a newer one (about a second when nothing changed).
   func pullArgs(image: String) -> [String]
+  /// Delete the layers and unpacked copies no image refers to any more, which is
+  /// what a pull leaves of the image it replaced (`LinuxImageUpdate.cleanUp`).
+  func imageCleanUpArgs() -> [String]
   /// Check the image is present locally (part of the "ready" gate).
   func imageInspectArgs(image: String) -> [String]
   /// Probe daemon liveness (the "ready" gate; analog of Fusion's base-status).
@@ -177,7 +181,18 @@ public struct ContainerCLI: LinuxContainerCLI {
   public func stopArgs(name: String) -> [String] { ["stop", "--time", "30", name] }
   public func rmArgs(name: String) -> [String] { ["delete", "--force", name] }
   public func inspectArgs(name: String) -> [String] { ["inspect", name] }
-  public func pullArgs(image: String) -> [String] { ["image", "pull", image] }
+  /// arm64 only. Without the flag `container` 1.0.0 also downloads and unpacks the
+  /// amd64 image, which no runner here uses: 834 MB instead of 382, and another
+  /// 1.4 GB on disk.
+  public func pullArgs(image: String) -> [String] {
+    ["image", "pull", "--platform", "linux/arm64", image]
+  }
+  /// `image delete` collects everything unreferenced once it is done, so deleting a
+  /// name that never exists does only that. `image prune` collects it too, but first
+  /// deletes every image without a tag, including ones the user pulled by digest.
+  public func imageCleanUpArgs() -> [String] {
+    ["image", "delete", "--force", "mactions.invalid/replaced-runner-image:none"]
+  }
   public func imageInspectArgs(image: String) -> [String] { ["image", "inspect", image] }
   public func daemonStatusArgs() -> [String] { ["system", "status"] }
   public func daemonStartArgs() -> [String] { ["system", "start"] }
