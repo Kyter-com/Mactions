@@ -5,6 +5,17 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
+### Fixed
+
+- **Queued jobs that GitHub leaves out of its filtered lists are found now.**
+  Mactions asked GitHub only for runs marked queued or in progress, and GitHub
+  sometimes leaves a queued run out of that answer, so its jobs waited with no
+  sign of them in the app. Mactions now reads the latest runs without that filter
+  too. A check where nothing changed still doesn't count against GitHub's rate
+  limit.
+
 ## [0.3.1] - 2026-12-24
 
 ### Fixed
