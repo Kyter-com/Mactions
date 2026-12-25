@@ -146,7 +146,7 @@ final class GitHubQueuedJobsTests: XCTestCase {
   }
 
   /// GitHub can report a run as queued on its direct endpoint while omitting it
-  /// from `status=queued` (observed live on NickReisenauer/tradesk run 48813322395).
+  /// from `status=queued` (observed live on 2026-12-11).
   /// The unfiltered recent-runs list is the authoritative fallback; completed runs
   /// in that response must not fan out into jobs requests.
   func testUnfilteredRunsFindQueuedRunOmittedFromStatusFilteredList() async throws {

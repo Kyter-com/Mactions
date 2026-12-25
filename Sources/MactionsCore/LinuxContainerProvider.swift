@@ -32,8 +32,12 @@ public protocol LinuxContainerCLI: Sendable {
 
   /// Run ONE ephemeral container in the FOREGROUND; the container command is the
   /// agent's `run.sh`. The JIT blob is delivered via `jitEnvName` (env), NOT the
-  /// arg list. `--rm` + no volumes/binds == clean slate per job.
-  func runArgs(name: String, image: String, label: String, cpus: Int, memoryGB: Int) -> [String]
+  /// arg list. `--rm` + no volumes/binds == clean slate per job. `options` are the
+  /// repository's opt-in extras (`LinuxRunnerOptions`); none gives the stock runner.
+  func runArgs(
+    name: String, image: String, label: String, cpus: Int, memoryGB: Int,
+    options: LinuxRunnerOptions
+  ) -> [String]
   /// Run ONE small, short-lived container in the foreground that runs `script`
   /// with bash and exits: the `LaunchGate`'s Linux network check
   /// (`LinuxNetworkProbe`). No JIT, no env, `--rm`.
@@ -48,8 +52,12 @@ public protocol LinuxContainerCLI: Sendable {
   func rmArgs(name: String) -> [String]
   /// Inspect a container's status (parsed via `parseIsRunning`).
   func inspectArgs(name: String) -> [String]
-  /// Ensure the runner image is present locally (the image-acquisition step).
+  /// Bring the runner image to what its tag names now: the first download, and
+  /// every later check for a newer one (about a second when nothing changed).
   func pullArgs(image: String) -> [String]
+  /// Delete the layers and unpacked copies no image refers to any more, which is
+  /// what a pull leaves of the image it replaced (`LinuxImageUpdate.cleanUp`).
+  func imageCleanUpArgs() -> [String]
   /// Check the image is present locally (part of the "ready" gate).
   func imageInspectArgs(image: String) -> [String]
   /// Probe daemon liveness (the "ready" gate; analog of Fusion's base-status).
@@ -95,6 +103,15 @@ extension LinuxContainerCLI {
   /// backend (it's a property of the agent, not the container engine).
   public var jitEnvName: String { "ACTIONS_RUNNER_INPUT_JITCONFIG" }
 
+  /// The stock runner: no opt-in extras.
+  public func runArgs(name: String, image: String, label: String, cpus: Int, memoryGB: Int)
+    -> [String]
+  {
+    runArgs(
+      name: name, image: image, label: label, cpus: cpus, memoryGB: memoryGB,
+      options: LinuxRunnerOptions())
+  }
+
   /// Default: a running container reports "running" in its inspected state.
   public func parseIsRunning(from output: String) -> Bool {
     output.lowercased().contains("running")
@@ -111,20 +128,40 @@ public struct ContainerCLI: LinuxContainerCLI {
   public init(executable: String) { self.executable = executable }
   public var displayName: String { "Apple container" }
 
-  public func runArgs(name: String, image: String, label: String, cpus: Int, memoryGB: Int) -> [String] {
-    // RUNNER_TOOL_CACHE/AGENT_TOOLSDIRECTORY: hosted-identity parity using the
-    // runner-writable, --rm-ephemeral `/home/runner/_work/_tool` (the agent's
-    // own default), never the root-owned `/opt/hostedtoolcache`.
-    [
+  /// The agent's entry point in the official runner image.
+  public static let runScript = "/home/runner/run.sh"
+
+  public func runArgs(
+    name: String, image: String, label: String, cpus: Int, memoryGB: Int,
+    options: LinuxRunnerOptions
+  ) -> [String] {
+    var args = [
       "run", "--rm",
       "--name", name, "--label", label,
       "--cpus", String(cpus), "--memory", "\(memoryGB)g",
+    ]
+    // Docker needs every capability to set up mounts and container networking in
+    // the job's VM (see `LinuxRunnerOptions.docker`); Rosetta is the VM's x86-64
+    // translator (`LinuxRunnerOptions.rosetta`).
+    if options.docker { args += ["--cap-add", "ALL"] }
+    if options.rosetta { args.append("--rosetta") }
+    // RUNNER_TOOL_CACHE/AGENT_TOOLSDIRECTORY: hosted-identity parity using the
+    // runner-writable, --rm-ephemeral `/home/runner/_work/_tool` (the agent's
+    // own default), never the root-owned `/opt/hostedtoolcache`.
+    args += [
       "-e", jitEnvName,
       "-e", "RUNNER_TOOL_CACHE=/home/runner/_work/_tool",
       "-e", "AGENT_TOOLSDIRECTORY=/home/runner/_work/_tool",
       image,
-      "/home/runner/run.sh",
     ]
+    // With Docker the command is a short script that starts the daemon beside the
+    // agent and then execs `run.sh`, so the agent's exit code stays the container's.
+    if options.docker {
+      args += ["/bin/bash", "-c", LinuxRunnerOptions.dockerEntrypoint(runScript: Self.runScript)]
+    } else {
+      args.append(Self.runScript)
+    }
+    return args
   }
   /// 1 CPU and 512 MB: the check runs `getent` and two bash TCP connects.
   public func probeArgs(name: String, image: String, script: String) -> [String] {
@@ -144,7 +181,18 @@ public struct ContainerCLI: LinuxContainerCLI {
   public func stopArgs(name: String) -> [String] { ["stop", "--time", "30", name] }
   public func rmArgs(name: String) -> [String] { ["delete", "--force", name] }
   public func inspectArgs(name: String) -> [String] { ["inspect", name] }
-  public func pullArgs(image: String) -> [String] { ["image", "pull", image] }
+  /// arm64 only. Without the flag `container` 1.0.0 also downloads and unpacks the
+  /// amd64 image, which no runner here uses: 834 MB instead of 382, and another
+  /// 1.4 GB on disk.
+  public func pullArgs(image: String) -> [String] {
+    ["image", "pull", "--platform", "linux/arm64", image]
+  }
+  /// `image delete` collects everything unreferenced once it is done, so deleting a
+  /// name that never exists does only that. `image prune` collects it too, but first
+  /// deletes every image without a tag, including ones the user pulled by digest.
+  public func imageCleanUpArgs() -> [String] {
+    ["image", "delete", "--force", "mactions.invalid/replaced-runner-image:none"]
+  }
   public func imageInspectArgs(image: String) -> [String] { ["image", "inspect", image] }
   public func daemonStatusArgs() -> [String] { ["system", "status"] }
   public func daemonStartArgs() -> [String] { ["system", "start"] }
@@ -203,6 +251,7 @@ public final class LinuxContainerProvider: RunnerProvider, @unchecked Sendable {
   private let label: String
   private let cpus: Int
   private let memoryGB: Int
+  private let options: LinuxRunnerOptions
   private let commandTimeout: TimeInterval
   private var process: Process?
   private var cleaned = false
@@ -218,6 +267,7 @@ public final class LinuxContainerProvider: RunnerProvider, @unchecked Sendable {
     id: String, image: String, cli: LinuxContainerCLI,
     label: String = "mactions", cpus: Int = LinuxContainerBudget.defaultCPUsPerContainer,
     memoryGB: Int = LinuxContainerBudget.defaultMemoryGBPerContainer,
+    options: LinuxRunnerOptions = LinuxRunnerOptions(),
     commandTimeout: TimeInterval = LinuxContainerProvider.commandTimeout
   ) {
     self.id = id
@@ -226,6 +276,7 @@ public final class LinuxContainerProvider: RunnerProvider, @unchecked Sendable {
     self.label = label
     self.cpus = cpus
     self.memoryGB = memoryGB
+    self.options = options
     self.commandTimeout = commandTimeout
   }
 
@@ -243,7 +294,8 @@ public final class LinuxContainerProvider: RunnerProvider, @unchecked Sendable {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: cli.executable)
     process.arguments = cli.runArgs(
-      name: containerName, image: image, label: label, cpus: cpus, memoryGB: memoryGB)
+      name: containerName, image: image, label: label, cpus: cpus, memoryGB: memoryGB,
+      options: options)
     process.environment = env
     // Foreground `run --rm` blocks until the agent exits; the container's exit
     // code IS the completion signal (no power-state polling). Identical to
@@ -289,19 +341,30 @@ public final class LinuxContainerProvider: RunnerProvider, @unchecked Sendable {
 // MARK: - Factory
 
 /// Builds `LinuxContainerProvider`s for the orchestrator. Holds the per-fleet
-/// config (runner image + CLI backend) and stamps a provider per runner name.
+/// config (runner image + CLI backend + the repository's opt-in extras) and stamps
+/// a provider per runner name.
 public struct LinuxContainerProviderFactory: RunnerProviderFactory {
   public var kind: String { "Linux container — \(cli.displayName) (throwaway, destroyed each run)" }
   private let image: String
   private let cli: LinuxContainerCLI
+  /// The extras every runner this factory makes starts with.
+  public let options: LinuxRunnerOptions
 
-  public init(image: String, cli: LinuxContainerCLI) {
+  public init(
+    image: String, cli: LinuxContainerCLI, options: LinuxRunnerOptions = LinuxRunnerOptions()
+  ) {
     self.image = image
     self.cli = cli
+    self.options = options
+  }
+
+  /// The same factory, making runners with `options` (one repository's extras).
+  public func with(options: LinuxRunnerOptions) -> LinuxContainerProviderFactory {
+    LinuxContainerProviderFactory(image: image, cli: cli, options: options)
   }
 
   public func makeProvider(name: String) -> RunnerProvider {
-    LinuxContainerProvider(id: name, image: image, cli: cli)
+    LinuxContainerProvider(id: name, image: image, cli: cli, options: options)
   }
 
   /// Presence-only detection, exactly like Fusion's `vmrun` probe — we never

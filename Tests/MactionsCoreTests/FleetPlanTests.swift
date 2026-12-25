@@ -249,6 +249,38 @@ final class FleetPlanTests: XCTestCase {
     XCTAssertEqual(plan.repos[0].config(for: .linux)?.count, 5)  // clamped to 5
   }
 
+  // MARK: Linux extras
+
+  func testSetLinuxOptionsStoresThemAndAllOffClearsThem() {
+    var plan = FleetPlan(repos: [RepoPlan(repo: RepoRef(owner: "a", name: "b"))])
+    plan.setPlatform(.linux, enabled: true, in: "a/b")
+    plan.setLinuxOptions(LinuxRunnerOptions(docker: true), in: "a/b")
+    XCTAssertEqual(plan.repos[0].config(for: .linux)?.linux, LinuxRunnerOptions(docker: true))
+    XCTAssertEqual(plan.repos[0].config(for: .linux)?.enabled, true)
+    // All off is the same as never set, so the saved plan goes back to how it was.
+    plan.setLinuxOptions(LinuxRunnerOptions(), in: "a/b")
+    XCTAssertNil(plan.repos[0].config(for: .linux)?.linux)
+  }
+
+  func testNormalizingLabelsKeepsLinuxOptions() {
+    var plan = FleetPlan(repos: [RepoPlan(repo: RepoRef(owner: "a", name: "b"))])
+    plan.setPlatform(.linux, enabled: true, in: "a/b")
+    plan.setLinuxOptions(LinuxRunnerOptions(docker: true, rosetta: true), in: "a/b")
+    plan.normalizeWorkflowLabels()
+    let config = plan.repos[0].config(for: .linux)
+    XCTAssertEqual(config?.labels, RunnerOS.linux.defaultLabels)
+    XCTAssertEqual(config?.linuxOptions, LinuxRunnerOptions(docker: true, rosetta: true))
+  }
+
+  func testDiscoveredReposGetNoLinuxExtras() {
+    // The extras are a per-repository opt-in: all-repos discovery seeds none, so a job
+    // that asks for Docker never starts a runner in a repository that didn't opt in.
+    let plan = FleetPlan(defaultPlatforms: ["linux"], allRepos: true)
+    XCTAssertNil(plan.seed(for: .linux).linux)
+    XCTAssertEqual(
+      plan.discoveryMatches(for: [["self-hosted", "Linux", "ARM64", "mactions", "docker"]]), [])
+  }
+
   // MARK: Summary
 
   func testSummaryShowsCountOnlyForPlatformsAboveOne() {

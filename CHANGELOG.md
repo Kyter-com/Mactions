@@ -5,14 +5,71 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
 ### Fixed
 
-- **All-repository discovery finds queued jobs GitHub leaves out of its filtered
-  run listing.** A run can report `queued` directly but be absent from
-  `/actions/runs?status=queued`. Mactions now merges an unfiltered recent-runs
-  response into queue detection, filters active run states locally, and keeps
-  job-level status as the final source of truth. Completed runs do not trigger
-  jobs requests, and all three run listings retain conditional-ETag polling.
+- **Queued jobs that GitHub leaves out of its filtered lists are found now.**
+  Mactions asked GitHub only for runs marked queued or in progress, and GitHub
+  sometimes leaves a queued run out of that answer, so its jobs waited with no
+  sign of them in the app. Mactions now reads the latest runs without that filter
+  too. A check where nothing changed still doesn't count against GitHub's rate
+  limit.
+
+## [0.3.1] - 2026-12-24
+
+### Fixed
+
+- **The Linux runner image keeps itself up to date.** Mactions downloaded it
+  once, at setup, and never again, so the runner inside grew old until GitHub
+  refused it and Linux jobs stopped starting. GitHub does that on 2026-12-25 to
+  runner 2.337.0, from August. Mactions now looks for a newer image when it goes
+  online and about once a day, and downloads it in the background while runners
+  keep working.
+
+### Improved
+
+- **Updating the Linux image no longer means going offline.** "Check for a newer
+  image" in Settings, Linux works any time, and the page shows when the image was
+  published and when Mactions last checked.
+- **Linux image downloads are less than half the size.** Only the arm64 image is
+  fetched, 380 MB instead of 830. An image that an update replaced is deleted too;
+  each one used to stay on the disk and take 1.4 GB or more.
+
+## [0.3.0] - 2026-12-11
+
+### Added
+
+- **Docker in Linux jobs, per repository.** A repository's Linux settings have
+  a Docker switch: each job's VM starts a Docker daemon, so `docker`,
+  `services:` and `container:` work as on GitHub-hosted Linux runners. Jobs that
+  need it ask for the new `docker` label. Off by default; with it on, the job's
+  container holds every Linux capability inside its own VM.
+- **x86-64 programs through Rosetta, per repository.** A second switch hands
+  each job's VM Rosetta, so x86-64 Linux programs, and with Docker `linux/amd64`
+  images and builds, run on the arm64 runner. Jobs ask for the `rosetta` label.
+  Needs Rosetta installed on the Mac.
+
+## [0.2.3] - 2026-11-12
+
+### Fixed
+
+- **Rebuilding the Windows base works again.** PowerShell 7.7, released on
+  2026-11-10, ships no MSI installer, so every rebuild failed about five
+  minutes in with "guest powered off WITHOUT the provisioning sentinel". The
+  base now installs the newest LTS PowerShell (7.6, the same line GitHub's
+  hosted Windows images use) from its MSI after checking the release's
+  published SHA-256, and falls back to the zip if a future LTS has no MSI.
+- **A failed Windows rebuild says why.** The guest reports its reason before
+  powering off, and the error shows it ("guest bootstrap failed: …") instead of
+  only "powered off WITHOUT the provisioning sentinel". An error the guest
+  didn't anticipate now fails the build within a minute instead of waiting out
+  the 90-minute timeout.
+- **"Keep a failed build's disk for diagnosis" no longer replaces the working
+  base.** The failed disk was left in place of the base, so Windows jobs
+  couldn't start while the app still showed the old base as ready. The failed
+  disk now goes to a separate folder, removed after the next successful
+  rebuild, and the previous base is restored.
 
 ## [0.2.2] - 2026-11-02
 

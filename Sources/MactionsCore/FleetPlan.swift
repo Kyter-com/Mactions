@@ -24,11 +24,26 @@ public struct PlatformConfig: Codable, Equatable, Sendable {
   public var count: Int
   /// This combo's OWN labels (e.g. `["self-hosted", "macOS", "mactions"]`).
   public var labels: [String]
+  /// Linux only: the repository's opt-in runner extras (Docker, Rosetta). `nil` — what every
+  /// plan saved before this existed decodes to, and every other platform keeps — means none.
+  public var linux: LinuxRunnerOptions?
 
-  public init(enabled: Bool, count: Int, labels: [String]) {
+  public init(enabled: Bool, count: Int, labels: [String], linux: LinuxRunnerOptions? = nil) {
     self.enabled = enabled
     self.count = max(1, min(5, count))
     self.labels = labels
+    self.linux = linux
+  }
+
+  /// The Linux extras this combo asked for (none when unset).
+  public var linuxOptions: LinuxRunnerOptions { linux ?? LinuxRunnerOptions() }
+
+  /// The labels this combo's runners register with: its fixed `labels`, plus on Linux one per
+  /// extra this Mac can provide (`LinuxRunnerOptions.resolved`), so `runs-on: [..., docker]`
+  /// only routes to runners that really start Docker.
+  public func runnerLabels(for os: RunnerOS, rosettaInstalled: Bool) -> [String] {
+    guard os == .linux else { return labels }
+    return labels + linuxOptions.resolved(rosettaInstalled: rosettaInstalled).labels
   }
 }
 
@@ -217,6 +232,12 @@ public struct FleetPlan: Codable, Equatable, Sendable {
 
   public mutating func setCount(_ count: Int, os: RunnerOS, in repoID: String) {
     mutate(os, in: repoID) { $0.count = max(1, min(5, count)) }
+  }
+
+  /// Set a repository's Linux extras (Docker, Rosetta). All off stores `nil`, the same as never
+  /// set, so turning them back off leaves the saved plan as it was.
+  public mutating func setLinuxOptions(_ options: LinuxRunnerOptions, in repoID: String) {
+    mutate(.linux, in: repoID) { $0.linux = options == LinuxRunnerOptions() ? nil : options }
   }
 
   /// Mutate a combo's config in place, seeding a DISABLED placeholder when the

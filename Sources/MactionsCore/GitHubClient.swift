@@ -436,7 +436,7 @@ public struct GitHubClient: RunnerControlPlane {
   public func listQueuedJobLabels() async throws -> [[String]] {
     var runs: [WorkflowRunSummary] = []
     // GitHub can omit a run from `status=queued` even while its direct endpoint
-    // reports `queued` (observed live on NickReisenauer/tradesk run 48813322395).
+    // reports `queued` (observed live on 2026-12-11).
     // The unfiltered recent list covers that hole. Keep the filtered lists too:
     // an old active re-run can fall outside the unfiltered page's creation window.
     runs += try await listRecentWorkflowRuns(perPage: 100, etagged: true)
