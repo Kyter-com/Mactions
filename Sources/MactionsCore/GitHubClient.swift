@@ -417,6 +417,11 @@ public struct GitHubClient: RunnerControlPlane {
   /// from BOTH filtered states and the unfiltered page, keeping only
   /// `job.status == "queued"`.
   ///
+  /// `pending` runs count as active: a run that waited for its concurrency group
+  /// can keep that status after its turn has come and its jobs are queued
+  /// (observed live on 2026-12-30). GitHub creates its jobs only then, so a run
+  /// that still waits asks for no runner. The unfiltered page is what finds them.
+  ///
   /// Freshness filter: runs whose LATEST activity (`max(created, updated)`) is
   /// older than 25 h are skipped — GitHub fails any job queued > 24 h, so they
   /// are zombies (observed live: months-old runs stuck in the queued listing).
@@ -449,7 +454,7 @@ public struct GitHubClient: RunnerControlPlane {
       .filter { run in
         // The unfiltered page includes completed runs; do not fan those out into
         // jobs requests. Job-level status remains the final source of truth.
-        (run.status == "queued" || run.status == "in_progress")
+        ["queued", "in_progress", "pending"].contains(run.status)
           && run.latestActivityAt >= earliest
           && seen.insert(run.id).inserted
       }
