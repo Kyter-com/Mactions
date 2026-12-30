@@ -5,6 +5,16 @@ All notable changes to Mactions are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-30
+
+### Fixed
+
+- **Jobs that had to wait for their concurrency group start now.** When a
+  workflow run waits behind another in its `concurrency` group, GitHub can go on
+  calling the run pending after its turn has come and its jobs are queued.
+  Mactions skipped pending runs, so those jobs kept waiting with no sign of them
+  in the app. It now looks inside pending runs too.
+
 ## [0.3.2] - 2026-12-24
 
 ### Fixed

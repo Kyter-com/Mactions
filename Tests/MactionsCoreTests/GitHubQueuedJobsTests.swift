@@ -186,6 +186,43 @@ final class GitHubQueuedJobsTests: XCTestCase {
     XCTAssertEqual(jobFetches.first?.url?.path, "/repos/o/r/actions/runs/42/jobs")
   }
 
+  /// A run that waited for its concurrency group stays `pending` after its turn
+  /// has come and its jobs are queued (observed live on 2026-12-30). One that
+  /// still waits has no jobs yet, so it asks for no runner.
+  func testPendingRunCountsOnceItsJobsAreQueued() async throws {
+    let now = iso(Date())
+    StubURLProtocol.handler = { request in
+      let url = request.url!.absoluteString
+      if url.contains("/actions/runs?"), url.contains("status=") {
+        return (200, [:], self.json(#"{"workflow_runs": []}"#))
+      }
+      if url.contains("/actions/runs?") {
+        return (
+          200, [:],
+          self.json(
+            #"{"workflow_runs": [{"id": 51, "created_at": "\#(now)", "status": "pending"},"#
+              + #"{"id": 52, "created_at": "\#(now)", "status": "pending"}]}"#)
+        )
+      }
+      if url.contains("/actions/runs/51/jobs") {
+        return (
+          200, [:],
+          self.json(
+            #"{"jobs": [{"id": 510, "run_id": 51, "name": "check", "status": "queued", "labels": ["self-hosted", "Linux", "mactions"]}]}"#
+          )
+        )
+      }
+      if url.contains("/actions/runs/52/jobs") {
+        return (200, [:], self.json(#"{"jobs": []}"#))
+      }
+      return (500, [:], self.json(#"{"message": "unexpected: \#(url)"}"#))
+    }
+
+    let labels = try await client.listQueuedJobLabels()
+
+    XCTAssertEqual(labels, [["self-hosted", "Linux", "mactions"]])
+  }
+
   /// The idle-poll economics: the second poll carries If-None-Match, the stub's
   /// 304 has no body, and the client replays the cached runs list — same result,
   /// zero primary-rate-limit cost (GitHub doesn't bill 304s).
